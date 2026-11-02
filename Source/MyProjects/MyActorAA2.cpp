@@ -11,6 +11,8 @@
 #include "Engine/GameViewportClient.h"
 #include "Widgets/SWindow.h"
 #include "GameFramework/PlayerController.h"
+#include "Materials/Material.h"
+#include "Materials/MaterialInstanceDynamic.h"
 
 static WNDPROC GOriginalWndProc = nullptr;
 static POINT GDragStart = { 0, 0 };
@@ -52,8 +54,7 @@ static LRESULT CALLBACK PetWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lP
         GetWindowRect(hwnd, &rc);
         SetWindowPos(hwnd, nullptr,
             rc.left + (Cur.x - GDragStart.x),
-            rc.top + (Cur.y - GDragStart.y),
-            0, 0, SWP_NOSIZE | SWP_NOZORDER);
+            rc.top + (Cur.y - GDragStart.y),0, 0, SWP_NOSIZE | SWP_NOZORDER);
         GDragStart = Cur;
         return 0;
     }
@@ -81,6 +82,15 @@ AMyActorAA2::AMyActorAA2()
 	if (CubeAsset.Succeeded())
 	{
 		Mesh->SetStaticMesh(CubeAsset.Object);
+	}
+
+	// 编辑器默认的网格材质（WorldGridMaterial）没有 Color 参数，
+	// 换成 BasicShapeMaterial 才能用 SetVectorParameterValue 改色
+	static ConstructorHelpers::FObjectFinder<UMaterial> MatAsset(
+		TEXT("/Engine/BasicShapes/BasicShapeMaterial.BasicShapeMaterial"));
+	if (MatAsset.Succeeded())
+	{
+		Mesh->SetMaterial(0, MatAsset.Object);
 	}
 
 }
@@ -146,6 +156,27 @@ void AMyActorAA2::BeginPlay()
         PC->bEnableClickEvents = true;
         PC->bEnableMouseOverEvents = true;
     }
+
+    // --- Week 3: 动态材质实例 ---
+    if (Mesh)
+    {
+        DynMat = Mesh->CreateDynamicMaterialInstance(0);
+        if (DynMat)
+        {
+            // 把所有 Vector 参数名打到屏幕上，确认该用哪个再写死
+            TArray<FMaterialParameterInfo> Infos;
+            TArray<FGuid> Guids;
+            DynMat->GetAllVectorParameterInfo(Infos, Guids);
+            for (const FMaterialParameterInfo& Info : Infos)
+            {
+                if (GEngine)
+                {
+                    GEngine->AddOnScreenDebugMessage(-1, 20.f, FColor::Yellow,
+                        FString::Printf(TEXT("MatParam: %s"), *Info.Name.ToString()));
+                }
+            }
+        }
+    }
 }
 
 // 被鼠标点击时调用
@@ -156,6 +187,12 @@ void AMyActorAA2::NotifyActorOnClicked(FKey ButtonPressed)
 	CurrentState = EPetState::Happy;
 	StateTimer = 0.0f;
 	SetActorScale3D(FVector(1.2f));   // 变胖一点
+
+	// Week 3: 被戳了就变色
+	if (DynMat)
+	{
+		DynMat->SetVectorParameterValue(TEXT("Color"), FLinearColor(1.0f, 0.25f, 0.25f));
+	}
 }
 
 // Called every frame
@@ -176,18 +213,32 @@ void AMyActorAA2::Tick(float DeltaTime)
 	if (CurrentState == EPetState::Idle && StateTimer > 2.0f)
 	{
 		CurrentState = EPetState::Walking;
+        if (DynMat)
+        {
+            DynMat->SetVectorParameterValue(TEXT("Color"), FLinearColor(0.0f, 0.0f, 0.25f));
+        }
 		StateTimer = 0.0f;
 	}
 	else if (CurrentState == EPetState::Walking && StateTimer > 3.0f)
 	{
 		CurrentState = EPetState::Idle;
 		StateTimer = 0.0f;
+        if (DynMat)
+        {
+            DynMat->SetVectorParameterValue(TEXT("Color"), FLinearColor::White);
+        }
 	}
 	else if (CurrentState == EPetState::Happy && StateTimer > 2.0f)
 	{
 		CurrentState = EPetState::Idle;
 		StateTimer = 0.0f;
 		SetActorScale3D(FVector(1.0f));   // 恢复原来的大小
+
+		// Week 3: 颜色也恢复
+		if (DynMat)
+		{
+			DynMat->SetVectorParameterValue(TEXT("Color"), FLinearColor::White);
+		}
 	}
 
 	// ④ 走动时移动位置
